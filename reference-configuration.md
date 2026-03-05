@@ -27,7 +27,15 @@ interface ManagerInterface
 | `requirePositiveAmount` | `bool` | `true` | Требовать сумму `> 0` в публичных операциях. |
 | `forbidTransferToSameAccount` | `bool` | `true` | Запрещать перевод между одинаковыми счетами. |
 | `forbidNegativeBalance` | `bool` | `false` | Блокировать уход ниже минимума. |
+| `forbidDuplicateOperationId` | `bool` | `false` | Блокировать повторный `operationId` для того же счета. |
+| `requireOperationId` | `bool` | `false` | Требовать `operationId` в данных транзакции. |
+| `operationIdAttribute` | `string` | `operationId` | Ключ `operationId` в данных транзакции. |
 | `minimumAllowedBalance` | `int|float` | `0` | Нижняя граница баланса. |
+
+Примечание по `operationId`:
+
+- при `forbidDuplicateOperationId=true` в таблице транзакций должна существовать колонка, указанная в `operationIdAttribute`;
+- для производительности рекомендуется индекс `(accountLinkAttribute, operationIdAttribute)`.
 
 ## Настройка правил через `BalanceRules`
 
@@ -81,6 +89,12 @@ $manager->on(Manager::EVENT_BEFORE_CREATE_TRANSACTION, static function (Transact
 - при `forbidNegativeBalance=true` применяется атомарное условное `UPDATE`;
 - автоинкрементный PK исключается из пользовательских атрибутов вставки.
 
+Рекомендуемые индексы для MySQL:
+
+- `idx_balance_transaction_account_date (accountId, date/createdAt)`;
+- `idx_balance_transaction_account_operation (accountId, operationId)` для anti-duplicate проверки;
+- уникальный индекс бизнес-ключей счета в `accountTable` (например, `(userId, walletType)`).
+
 ## `ManagerActiveRecord`
 
 Дополнительные свойства:
@@ -96,6 +110,7 @@ $manager->on(Manager::EVENT_BEFORE_CREATE_TRANSACTION, static function (Transact
 - фильтрация writable-атрибутов;
 - исключение auto-increment PK из массовой записи;
 - условное атомарное обновление баланса в режиме защиты от перерасхода.
+- проверки наличия required-колонок выполняются через schema introspection.
 
 ## Сериализация `data`
 
@@ -133,6 +148,10 @@ $manager->on(Manager::EVENT_BEFORE_CREATE_TRANSACTION, static function (Transact
 | `error.transaction_not_found` | `InvalidArgumentException` | Не найдена транзакция для `revert()`. |
 | `error.insufficient_funds` | `InvalidArgumentException` | Недостаточно средств в режиме защиты. |
 | `error.invalid_column_name` | `InvalidConfigException` | Небезопасное имя колонки. |
+| `error.operation_id_required` | `InvalidArgumentException` | Не передан обязательный `operationId`. |
+| `error.operation_id_invalid` | `InvalidArgumentException` | Передан пустой или нестроковый `operationId`. |
+| `error.duplicate_operation_id` | `InvalidArgumentException` | Повторный `operationId` для того же счета. |
+| `error.operation_id_attribute_not_found` | `InvalidConfigException` | В таблице транзакций нет колонки для `operationId`. |
 | `error.account_attributes_empty_after_filter` | `InvalidArgumentException` | Для автосоздания счета передан фильтр без допустимых атрибутов схемы. |
 | `error.table_not_found` | `InvalidConfigException` | Не найдена таблица. |
 | `error.table_pk_required` | `InvalidConfigException` | У таблицы нет PK. |
@@ -147,7 +166,15 @@ $manager->on(Manager::EVENT_BEFORE_CREATE_TRANSACTION, static function (Transact
 | `transfer` | ошибка (если `requirePositiveAmount=true`) | ошибка на счете-источнике | автосоздание / ошибка | две транзакции | да |
 | `revert` | не применимо | зависит от исходной операции | не применимо | обратная операция | да |
 
-Детализация фактической логики: [Фактическая матрица поведения](reference-behavior-matrix).
+Детализация фактической логики: [Фактическая матрица поведения](reference-behavior-matrix.md).
+
+## Минимальный quality-gate
+
+```bash
+composer.phar test
+composer.phar analyse
+composer.phar test:mutation
+```
 
 ## Рекомендованный профиль для продакшна
 
@@ -156,6 +183,9 @@ $manager->on(Manager::EVENT_BEFORE_CREATE_TRANSACTION, static function (Transact
 'requirePositiveAmount' => true,
 'forbidTransferToSameAccount' => true,
 'forbidNegativeBalance' => true,
+'forbidDuplicateOperationId' => true,
+'requireOperationId' => true,
+'operationIdAttribute' => 'operationId',
 'minimumAllowedBalance' => 0,
 'accountBalanceAttribute' => 'balance',
 ```
